@@ -75,7 +75,8 @@ def login():
         if usuario and usuario['password'] == password:
             return jsonify({
                 "mensaje": "¡Inicio de sesión exitoso!",
-                "usuario": usuario['email']
+                "usuario": usuario['email'],
+                "nombre": usuario['nombre']
             }), 200
         else:
             return jsonify({"error": "Correo electrónico o contraseña incorrectos"}), 401
