@@ -2,3 +2,6 @@ Flask
 pymongo
 dnspython
 flask-cors
+Pillow==10.2.0
+numpy==1.26.4
+face_recognition==1.3.0
