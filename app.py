@@ -106,12 +106,36 @@ def obtener_foto(email):
         return send_file(BytesIO(archivo.read()), mimetype='image/jpeg')
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+    
+    # --- AGREGAR ESTA NUEVA RUTA EN TU FLASK ---
+
+# 4. Ruta para controlar la puerta/servomotores (/abrir-puerta)
+@app.route('/abrir-puerta', methods=['POST', 'OPTIONS'])
+def abrir_puerta():
+    # 1. Responder de inmediato al preflight (OPTIONS) del navegador
+    if request.method == 'OPTIONS':
+        return jsonify({'status': 'ok'}), 200
+
+    try:
+        print("🔓 ¡Orden recibida desde la app! Abriendo puerta...")
+        
+        # 2. Aquí conectas la lógica que le habla a tu Arduino / Servomotor
+        # (por ejemplo, comunicación Serial o la librería que estés usando)
+
+        return jsonify({
+            "mensaje": "Acceso concedido. Puerta abierta.",
+            "status": "exito"
+        }), 200
+
+    except Exception as e:
+        print(f"Error al abrir puerta: {e}")
+        return jsonify({"error": str(e)}), 500
 
 @app.route('/', methods=['GET'])
 def index():
     return jsonify({
         "status": "API de AppFacial corriendo perfectamente",
-        "endpoints": ["/register", "/login", "/foto/<email>"]
+        "endpoints": ["/register", "/login", "/foto/<email>", "/abrir-puerta"]
     }), 200
 
 if __name__ == '__main__':
