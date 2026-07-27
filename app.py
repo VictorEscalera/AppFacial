@@ -7,7 +7,10 @@ import base64
 from io import BytesIO
 
 app = Flask(__name__)
-CORS(app) # Permite que tu app de Ionic se comunique con la API sin bloqueos de navegador
+CORS(app, 
+     resources={r"/*": {"origins": "*"}}, 
+     allow_headers=["*"], 
+     methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"])
 
 # --- CONFIGURACIÓN DE MONGODB ---
 MONGO_URI = os.environ.get("MONGO_URI")
