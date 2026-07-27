@@ -1,21 +1,23 @@
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, send_file
 from pymongo import MongoClient
+import gridfs
 from flask_cors import CORS
 import os
+import base64
+from io import BytesIO
 
 app = Flask(__name__)
 CORS(app) # Permite que tu app de Ionic se comunique con la API sin bloqueos de navegador
 
 # --- CONFIGURACIÓN DE MONGODB ---
-# Se mantiene os.environ.get para que cuando lo subas a Vercel jale de forma segura desde las Environment Variables
 MONGO_URI = os.environ.get("MONGO_URI")
 
 try:
     client = MongoClient(MONGO_URI)
-    # Creamos una base de datos específica para este proyecto
     db = client['AppFacial']
     coleccion_usuarios = db['Usuarios']
-    print("¡Conexión exitosa a MongoDB Atlas!")
+    fs = gridfs.GridFS(db) # Inicializamos GridFS para almacenar archivos grandes
+    print("¡Conexión exitosa a MongoDB Atlas y GridFS!")
 except Exception as e:
     print(f"Error al conectar a MongoDB: {e}")
 
@@ -29,21 +31,29 @@ def registro():
         nombre = datos.get('nombre')
         email = datos.get('email')
         password = datos.get('password')
+        foto_base64 = datos.get('foto') # Extraemos la foto
 
-        # Validación estricta por si se intenta saltar el formulario
-        if not email or not password or not nombre:
-            return jsonify({"error": "Todos los campos son obligatorios"}), 400
+        # Validación estricta
+        if not email or not password or not nombre or not foto_base64:
+            return jsonify({"error": "Todos los campos, incluida la foto, son obligatorios"}), 400
 
-        # Verificar si el correo ya existe en la base de datos
         usuario_existente = coleccion_usuarios.find_one({"email": email.lower()})
         if usuario_existente:
             return jsonify({"error": "El correo electrónico ya está registrado"}), 400
 
-        # Guardamos los datos directamente en texto plano para el prototipo
+        # Limpiar el string base64 si incluye el prefijo data:image...
+        if "," in foto_base64:
+            foto_base64 = foto_base64.split(",")[1]
+
+        # Guardar la imagen en GridFS
+        foto_bytes = base64.b64decode(foto_base64)
+        foto_id = fs.put(foto_bytes, filename=email.lower(), content_type='image/jpeg')
+
         nuevo_usuario = {
             "nombre": nombre,
             "email": email.lower(),
-            "password": password
+            "password": password,
+            "foto_id": foto_id # Guardamos la referencia de la foto
         }
 
         coleccion_usuarios.insert_one(nuevo_usuario)
@@ -51,7 +61,6 @@ def registro():
 
     except Exception as e:
         return jsonify({"error": str(e)}), 500
-
 
 # 2. Ruta de Login (/login)
 @app.route('/login', methods=['POST'])
@@ -61,17 +70,14 @@ def login():
         email = datos.get('email')
         password = datos.get('password')
 
-        # Tu lógica original: si el correo viene vacío, lo dejamos pasar como Admin local
         if not email:
             return jsonify({
                 "mensaje": "Inicio de sesión como Administrador de pruebas",
                 "usuario": "Administrador"
             }), 200
 
-        # Buscar al usuario en la colección de MongoDB
         usuario = coleccion_usuarios.find_one({"email": email.lower()})
 
-        # Validación directa de contraseñas en texto plano
         if usuario and usuario['password'] == password:
             return jsonify({
                 "mensaje": "¡Inicio de sesión exitoso!",
@@ -84,13 +90,25 @@ def login():
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
+# 3. Ruta para obtener la foto del usuario (/foto/<email>)
+@app.route('/foto/<email>', methods=['GET'])
+def obtener_foto(email):
+    try:
+        usuario = coleccion_usuarios.find_one({"email": email.lower()})
+        if not usuario or "foto_id" not in usuario:
+            return jsonify({"error": "Foto no encontrada"}), 404
+        
+        # Extraer imagen de GridFS y servirla
+        archivo = fs.get(usuario["foto_id"])
+        return send_file(BytesIO(archivo.read()), mimetype='image/jpeg')
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
-# Ruta de diagnóstico para verificar que la API corre en internet
 @app.route('/', methods=['GET'])
 def index():
     return jsonify({
         "status": "API de AppFacial corriendo perfectamente",
-        "endpoints": ["/register", "/login"]
+        "endpoints": ["/register", "/login", "/foto/<email>"]
     }), 200
 
 if __name__ == '__main__':
