@@ -4,6 +4,8 @@ from flask_cors import CORS
 import os
 import io
 import base64
+from urllib.parse import unquote
+from werkzeug.security import generate_password_hash, check_password_hash
 
 # (Opcional) Si ejecutas este script en la computadora física conectada al Arduino por USB:
 # import serial
@@ -19,15 +21,40 @@ app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}}, supports_credentials=True)
 
 # --- CONFIGURACIÓN DE MONGODB ---
-MONGO_URI = os.environ.get("MONGO_URI")
+MONGO_URI = os.environ.get("MONGO_URI", "mongodb://localhost:27017")
 
 try:
     client = MongoClient(MONGO_URI)
     db = client['AppFacial']
     coleccion_usuarios = db['Usuarios']
-    print("¡Conexión exitosa a MongoDB Atlas!")
+    print("¡Conexión exitosa a MongoDB!")
 except Exception as e:
     print(f"Error al conectar a MongoDB: {e}")
+    coleccion_usuarios = None
+
+# --- FUNCIONES AUXILIARES ---
+def extraer_base64_y_mime(foto_input):
+    """
+    Acepta:
+      - data URL: 'data:image/jpeg;base64,...'
+      - base64 crudo
+    Devuelve (base64_crudo, mime_type)
+    """
+    if not foto_input:
+        return None, None
+
+    # Si es data URL
+    if foto_input.startswith('data:'):
+        try:
+            header, b64 = foto_input.split(',', 1)
+            mime = header.split(';')[0].split(':')[1] if ':' in header else 'image/jpeg'
+            return b64, mime
+        except Exception:
+            # si no se puede parsear, asumir base64 crudo
+            return foto_input, 'image/jpeg'
+    else:
+        # base64 crudo
+        return foto_input, 'image/jpeg'
 
 # --- RUTAS DE LA API ---
 
@@ -35,30 +62,42 @@ except Exception as e:
 @app.route('/register', methods=['POST'])
 def registro():
     try:
-        datos = request.json
-        nombre = datos.get('nombre')
-        email = datos.get('email')
-        password = datos.get('password')
-        foto_base64 = datos.get('foto') # Opcional: si envías la foto en base64 desde el registro
+        if coleccion_usuarios is None:
+            return jsonify({"error": "Base de datos no disponible"}), 500
+
+        datos = request.json or {}
+        nombre = (datos.get('nombre') or '').strip()
+        email = (datos.get('email') or '').strip().lower()
+        password = datos.get('password') or ''
+        # aceptar foto en 'foto' (data URL) o 'fotoBase64' (cruda)
+        foto_input = datos.get('foto') or datos.get('fotoBase64')
 
         if not email or not password or not nombre:
-            return jsonify({"error": "Todos los campos son obligatorios"}), 400
+            return jsonify({"error": "Todos los campos son obligatorios (nombre, email, password)"}), 400
 
-        usuario_existente = coleccion_usuarios.find_one({"email": email.lower()})
+        usuario_existente = coleccion_usuarios.find_one({"email": email})
         if usuario_existente:
             return jsonify({"error": "El correo electrónico ya está registrado"}), 400
 
+        # Hash de la contraseña antes de guardar
+        password_hash = generate_password_hash(password)
+
+        foto_b64, foto_mime = extraer_base64_y_mime(foto_input)
+
         nuevo_usuario = {
             "nombre": nombre,
-            "email": email.lower(),
-            "password": password,
-            "foto": foto_base64 if foto_base64 else None
+            "email": email,
+            "password_hash": password_hash,
+            # guardamos base64 crudo (sin prefijo data:) y el mime
+            "foto": foto_b64 if foto_b64 else None,
+            "foto_mime": foto_mime if foto_b64 else None
         }
 
         coleccion_usuarios.insert_one(nuevo_usuario)
-        return jsonify({"mensaje": "Usuario creado exitosamente"}), 201
+        return jsonify({"mensaje": "Usuario creado exitosamente", "email": email}), 201
 
     except Exception as e:
+        print(f"Error en /register: {e}")
         return jsonify({"error": str(e)}), 500
 
 
@@ -66,9 +105,12 @@ def registro():
 @app.route('/login', methods=['POST'])
 def login():
     try:
-        datos = request.json
-        email = datos.get('email')
-        password = datos.get('password')
+        if coleccion_usuarios is None:
+            return jsonify({"error": "Base de datos no disponible"}), 500
+
+        datos = request.json or {}
+        email = (datos.get('email') or '').strip().lower()
+        password = datos.get('password') or ''
 
         if not email:
             return jsonify({
@@ -76,18 +118,19 @@ def login():
                 "usuario": "Administrador"
             }), 200
 
-        usuario = coleccion_usuarios.find_one({"email": email.lower()})
+        usuario = coleccion_usuarios.find_one({"email": email})
 
-        if usuario and usuario['password'] == password:
+        if usuario and check_password_hash(usuario.get('password_hash', ''), password):
             return jsonify({
                 "mensaje": "¡Inicio de sesión exitoso!",
                 "usuario": usuario['email'],
-                "nombre": usuario['nombre']
+                "nombre": usuario.get('nombre')
             }), 200
         else:
             return jsonify({"error": "Correo electrónico o contraseña incorrectos"}), 401
 
     except Exception as e:
+        print(f"Error en /login: {e}")
         return jsonify({"error": str(e)}), 500
 
 
@@ -105,7 +148,7 @@ def abrir_puerta():
         # Si estás usando comunicación Serial directa con el Arduino desde Python:
         # if arduino and arduino.is_open:
         #     arduino.write(b'1') # Envía un carácter '1' o la instrucción requerida
-        
+
         return jsonify({
             "status": "exito",
             "mensaje": "Acción procesada. Puerta abierta correctamente."
@@ -120,8 +163,11 @@ def abrir_puerta():
 @app.route('/foto/<path:email>', methods=['GET'])
 def obtener_foto(email):
     try:
-        # Eliminamos espacios en blanco o barras diagonales accidentales
-        email_clean = email.strip().lower()
+        if coleccion_usuarios is None:
+            return jsonify({"error": "Base de datos no disponible"}), 500
+
+        # Decodificar cualquier %40 etc. que venga en el path
+        email_clean = unquote(email).strip().lower()
         print(f"Buscando foto para: {email_clean}")
 
         usuario = coleccion_usuarios.find_one({"email": email_clean})
@@ -129,21 +175,27 @@ def obtener_foto(email):
         if not usuario:
             return jsonify({"error": f"Usuario {email_clean} no encontrado en MongoDB"}), 404
 
-        if 'foto' not in usuario or not usuario['foto']:
+        foto_data = usuario.get('foto')
+        foto_mime = usuario.get('foto_mime') or 'image/jpeg'
+
+        if not foto_data:
             return jsonify({"error": "El usuario existe pero no tiene foto registrada"}), 404
 
-        # Convierte el string Base64 guardado en MongoDB de vuelta a archivo de imagen
-        foto_data = usuario['foto']
-        if ',' in foto_data:
-            foto_data = foto_data.split(',')[1]
+        # Si el contenido guardado ya tiene comas inesperadas, asegurar que tomamos solo la parte base64
+        if ',' in foto_data and not foto_data.strip().startswith('/'):
+            # en caso raro donde se guardó data url completa
+            foto_data = foto_data.split(',')[-1]
 
         imagen_bytes = base64.b64decode(foto_data)
         return send_file(
             io.BytesIO(imagen_bytes),
-            mimetype='image/jpeg'
+            mimetype=foto_mime,
+            as_attachment=False,
+            download_name=f"{email_clean.replace('@','_')}.jpg"
         )
 
     except Exception as e:
+        print(f"Error en /foto: {e}")
         return jsonify({"error": str(e)}), 500
 
 
@@ -156,4 +208,5 @@ def index():
     }), 200
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=True) 
+    # debug True solo en desarrollo local
+    app.run(host='0.0.0.0', port=5000, debug=True)
