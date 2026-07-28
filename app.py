@@ -117,12 +117,20 @@ def abrir_puerta():
 
 
 # 4. Ruta para obtener la Foto de Referencia (/foto/<email>)
-@app.route('/foto/<email>', methods=['GET'])
+@app.route('/foto/<path:email>', methods=['GET'])
 def obtener_foto(email):
     try:
-        usuario = coleccion_usuarios.find_one({"email": email.lower()})
-        if not usuario or 'foto' not in usuario or not usuario['foto']:
-            return jsonify({"error": "El usuario no tiene foto registrada"}), 404
+        # Eliminamos espacios en blanco o barras diagonales accidentales
+        email_clean = email.strip().lower()
+        print(f"Buscando foto para: {email_clean}")
+
+        usuario = coleccion_usuarios.find_one({"email": email_clean})
+        
+        if not usuario:
+            return jsonify({"error": f"Usuario {email_clean} no encontrado en MongoDB"}), 404
+
+        if 'foto' not in usuario or not usuario['foto']:
+            return jsonify({"error": "El usuario existe pero no tiene foto registrada"}), 404
 
         # Convierte el string Base64 guardado en MongoDB de vuelta a archivo de imagen
         foto_data = usuario['foto']
