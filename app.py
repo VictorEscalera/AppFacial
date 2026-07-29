@@ -7,17 +7,23 @@ import base64
 from urllib.parse import unquote
 from werkzeug.security import generate_password_hash, check_password_hash
 
-# (Opcional) Si ejecutas este script en la computadora física conectada al Arduino por USB:
-# import serial
-# try:
-#     arduino = serial.Serial('COM3', 9600, timeout=1) # Ajusta tu puerto COM o /dev/ttyUSB
-# except Exception as e:
-#     arduino = None
-#     print(f"Advertencia: No se pudo conectar al Arduino por USB: {e}")
+# Opcional: soporte serial controlado por variable de entorno ENABLE_SERIAL
+ENABLE_SERIAL = os.environ.get('ENABLE_SERIAL', '0').lower() in ('1', 'true', 'yes')
+arduino = None
+if ENABLE_SERIAL:
+    try:
+        import serial
+        ARDUINO_PORT = os.environ.get('ARDUINO_PORT', 'COM3')
+        ARDUINO_BAUD = int(os.environ.get('ARDUINO_BAUD', '9600'))
+        arduino = serial.Serial(ARDUINO_PORT, ARDUINO_BAUD, timeout=1)
+        print(f"🤖 [Flask] Conectado al Arduino en {ARDUINO_PORT} a {ARDUINO_BAUD} baudios.")
+    except Exception as e:
+        arduino = None
+        print(f"⚠️ [Flask] Advertencia: No se pudo conectar al Arduino por serial: {e}")
 
 app = Flask(__name__)
 
-# Permite CORS para todos los orígenes y cabeceras personalizadas de Ngrok
+# Permite CORS para todos los orígenes (útil en desarrollo)
 CORS(app, resources={r"/*": {"origins": "*"}}, supports_credentials=True)
 
 # --- CONFIGURACIÓN DE MONGODB ---
@@ -27,9 +33,9 @@ try:
     client = MongoClient(MONGO_URI)
     db = client['AppFacial']
     coleccion_usuarios = db['Usuarios']
-    print("¡Conexión exitosa a MongoDB!")
+    print("✅ Conexión exitosa a MongoDB")
 except Exception as e:
-    print(f"Error al conectar a MongoDB: {e}")
+    print(f"❌ Error al conectar a MongoDB: {e}")
     coleccion_usuarios = None
 
 # --- FUNCIONES AUXILIARES ---
@@ -43,17 +49,17 @@ def extraer_base64_y_mime(foto_input):
     if not foto_input:
         return None, None
 
-    # Si es data URL
-    if foto_input.startswith('data:'):
+    if isinstance(foto_input, bytes):
+        foto_input = foto_input.decode('utf-8', errors='ignore')
+
+    if isinstance(foto_input, str) and foto_input.startswith('data:'):
         try:
             header, b64 = foto_input.split(',', 1)
             mime = header.split(';')[0].split(':')[1] if ':' in header else 'image/jpeg'
             return b64, mime
         except Exception:
-            # si no se puede parsear, asumir base64 crudo
             return foto_input, 'image/jpeg'
     else:
-        # base64 crudo
         return foto_input, 'image/jpeg'
 
 # --- RUTAS DE LA API ---
@@ -100,7 +106,6 @@ def registro():
         print(f"Error en /register: {e}")
         return jsonify({"error": str(e)}), 500
 
-
 # 2. Ruta de Login (/login)
 @app.route('/login', methods=['POST'])
 def login():
@@ -112,6 +117,7 @@ def login():
         email = (datos.get('email') or '').strip().lower()
         password = datos.get('password') or ''
 
+        # Si no se envía email, devolver login "admin de pruebas"
         if not email:
             return jsonify({
                 "mensaje": "Inicio de sesión como Administrador de pruebas",
@@ -133,7 +139,6 @@ def login():
         print(f"Error en /login: {e}")
         return jsonify({"error": str(e)}), 500
 
-
 # 3. Ruta para servomotores / Arduino (/abrir-puerta)
 @app.route('/abrir-puerta', methods=['POST', 'OPTIONS'])
 def abrir_puerta():
@@ -145,10 +150,17 @@ def abrir_puerta():
         datos = request.json or {}
         print(f"--> Petición recibida para abrir puerta: {datos}")
 
-        # Si estás usando comunicación Serial directa con el Arduino desde Python:
-        # if arduino and arduino.is_open:
-        #     arduino.write(b'1') # Envía un carácter '1' o la instrucción requerida
+        # Si ENABLE_SERIAL está activado y hay conexion serial, enviar comando al Arduino
+        if ENABLE_SERIAL and arduino:
+            try:
+                # 'A' coincide con lo que el puente-arduino envía al Arduino
+                arduino.write(b'A')
+                arduino.flush()
+                print("⚡ [Flask] Orden 'A' enviada al Arduino por serial.")
+            except Exception as e:
+                print(f"⚠️ [Flask] Error enviando serial al Arduino: {e}")
 
+        # Responder normalmente; el control físico por defecto lo hace el puente-arduino
         return jsonify({
             "status": "exito",
             "mensaje": "Acción procesada. Puerta abierta correctamente."
@@ -157,7 +169,6 @@ def abrir_puerta():
     except Exception as e:
         print(f"Error en /abrir-puerta: {e}")
         return jsonify({"error": str(e)}), 500
-
 
 # 4. Ruta para obtener la Foto de Referencia (/foto/<email>)
 @app.route('/foto/<path:email>', methods=['GET'])
@@ -182,7 +193,7 @@ def obtener_foto(email):
             return jsonify({"error": "El usuario existe pero no tiene foto registrada"}), 404
 
         # Si el contenido guardado ya tiene comas inesperadas, asegurar que tomamos solo la parte base64
-        if ',' in foto_data and not foto_data.strip().startswith('/'):
+        if isinstance(foto_data, str) and ',' in foto_data and not foto_data.strip().startswith('/'):
             # en caso raro donde se guardó data url completa
             foto_data = foto_data.split(',')[-1]
 
@@ -198,7 +209,6 @@ def obtener_foto(email):
         print(f"Error en /foto: {e}")
         return jsonify({"error": str(e)}), 500
 
-
 # Ruta de diagnóstico
 @app.route('/', methods=['GET'])
 def index():
@@ -209,4 +219,5 @@ def index():
 
 if __name__ == '__main__':
     # debug True solo en desarrollo local
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    # Ejecutar en 5001 para no chocar con puente-arduino (5000)
+    app.run(host='0.0.0.0', port=5001, debug=True)
