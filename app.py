@@ -7,14 +7,15 @@ import base64
 from urllib.parse import unquote
 from werkzeug.security import generate_password_hash, check_password_hash
 
-# Opcional: soporte serial controlado por variable de entorno ENABLE_SERIAL
-ENABLE_SERIAL = os.environ.get('ENABLE_SERIAL', '0').lower() in ('1', 'true', 'yes')
+# Forzamos la conexión serial activada
+ENABLE_SERIAL = True
 arduino = None
+
 if ENABLE_SERIAL:
     try:
         import serial
-        ARDUINO_PORT = os.environ.get('ARDUINO_PORT', 'COM3')
-        ARDUINO_BAUD = int(os.environ.get('ARDUINO_BAUD', '9600'))
+        ARDUINO_PORT = 'COM3' 
+        ARDUINO_BAUD = 9600
         arduino = serial.Serial(ARDUINO_PORT, ARDUINO_BAUD, timeout=1)
         print(f"🤖 [Flask] Conectado al Arduino en {ARDUINO_PORT} a {ARDUINO_BAUD} baudios.")
     except Exception as e:
@@ -23,7 +24,7 @@ if ENABLE_SERIAL:
 
 app = Flask(__name__)
 
-# Permite CORS para todos los orígenes (útil en desarrollo)
+# Permite CORS para todos los orígenes
 CORS(app, resources={r"/*": {"origins": "*"}}, supports_credentials=True)
 
 # --- CONFIGURACIÓN DE MONGODB ---
@@ -40,12 +41,6 @@ except Exception as e:
 
 # --- FUNCIONES AUXILIARES ---
 def extraer_base64_y_mime(foto_input):
-    """
-    Acepta:
-      - data URL: 'data:image/jpeg;base64,...'
-      - base64 crudo
-    Devuelve (base64_crudo, mime_type)
-    """
     if not foto_input:
         return None, None
 
@@ -75,7 +70,6 @@ def registro():
         nombre = (datos.get('nombre') or '').strip()
         email = (datos.get('email') or '').strip().lower()
         password = datos.get('password') or ''
-        # aceptar foto en 'foto' (data URL) o 'fotoBase64' (cruda)
         foto_input = datos.get('foto') or datos.get('fotoBase64')
 
         if not email or not password or not nombre:
@@ -85,16 +79,13 @@ def registro():
         if usuario_existente:
             return jsonify({"error": "El correo electrónico ya está registrado"}), 400
 
-        # Hash de la contraseña antes de guardar
         password_hash = generate_password_hash(password)
-
         foto_b64, foto_mime = extraer_base64_y_mime(foto_input)
 
         nuevo_usuario = {
             "nombre": nombre,
             "email": email,
             "password_hash": password_hash,
-            # guardamos base64 crudo (sin prefijo data:) y el mime
             "foto": foto_b64 if foto_b64 else None,
             "foto_mime": foto_mime if foto_b64 else None
         }
@@ -117,7 +108,6 @@ def login():
         email = (datos.get('email') or '').strip().lower()
         password = datos.get('password') or ''
 
-        # Si no se envía email, devolver login "admin de pruebas"
         if not email:
             return jsonify({
                 "mensaje": "Inicio de sesión como Administrador de pruebas",
@@ -142,7 +132,6 @@ def login():
 # 3. Ruta para servomotores / Arduino (/abrir-puerta)
 @app.route('/abrir-puerta', methods=['POST', 'OPTIONS'])
 def abrir_puerta():
-    # Respuesta para las peticiones "Preflight" de CORS del navegador
     if request.method == 'OPTIONS':
         return '', 200
 
@@ -150,17 +139,14 @@ def abrir_puerta():
         datos = request.json or {}
         print(f"--> Petición recibida para abrir puerta: {datos}")
 
-        # Si ENABLE_SERIAL está activado y hay conexion serial, enviar comando al Arduino
         if ENABLE_SERIAL and arduino:
             try:
-                # 'A' coincide con lo que el puente-arduino envía al Arduino
                 arduino.write(b'A')
                 arduino.flush()
                 print("⚡ [Flask] Orden 'A' enviada al Arduino por serial.")
             except Exception as e:
                 print(f"⚠️ [Flask] Error enviando serial al Arduino: {e}")
 
-        # Responder normalmente; el control físico por defecto lo hace el puente-arduino
         return jsonify({
             "status": "exito",
             "mensaje": "Acción procesada. Puerta abierta correctamente."
@@ -177,7 +163,6 @@ def obtener_foto(email):
         if coleccion_usuarios is None:
             return jsonify({"error": "Base de datos no disponible"}), 500
 
-        # Decodificar cualquier %40 etc. que venga en el path
         email_clean = unquote(email).strip().lower()
         print(f"Buscando foto para: {email_clean}")
 
@@ -192,9 +177,7 @@ def obtener_foto(email):
         if not foto_data:
             return jsonify({"error": "El usuario existe pero no tiene foto registrada"}), 404
 
-        # Si el contenido guardado ya tiene comas inesperadas, asegurar que tomamos solo la parte base64
         if isinstance(foto_data, str) and ',' in foto_data and not foto_data.strip().startswith('/'):
-            # en caso raro donde se guardó data url completa
             foto_data = foto_data.split(',')[-1]
 
         imagen_bytes = base64.b64decode(foto_data)
@@ -218,6 +201,4 @@ def index():
     }), 200
 
 if __name__ == '__main__':
-    # debug True solo en desarrollo local
-    # Ejecutar en 5001 para no chocar con puente-arduino (5000)
-    app.run(host='0.0.0.0', port=5001, debug=True) 
+    app.run(host='0.0.0.0', port=5001, debug=True, use_reloader=False)
