@@ -220,4 +220,4 @@ def index():
 if __name__ == '__main__':
     # debug True solo en desarrollo local
     # Ejecutar en 5001 para no chocar con puente-arduino (5000)
-    app.run(host='0.0.0.0', port=5001, debug=True)
+    app.run(host='0.0.0.0', port=5001, debug=True) 
