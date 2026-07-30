@@ -17,10 +17,10 @@ if ENABLE_SERIAL:
         ARDUINO_PORT = 'COM3' 
         ARDUINO_BAUD = 9600
         arduino = serial.Serial(ARDUINO_PORT, ARDUINO_BAUD, timeout=1)
-        print(f"🤖 [Flask] Conectado al Arduino en {ARDUINO_PORT} a {ARDUINO_BAUD} baudios.")
+        print(f" [Flask] Conectado al Arduino en {ARDUINO_PORT} a {ARDUINO_BAUD} baudios.")
     except Exception as e:
         arduino = None
-        print(f"⚠️ [Flask] Advertencia: No se pudo conectar al Arduino por serial: {e}")
+        print(f" [Flask] Advertencia: No se pudo conectar al Arduino por serial: {e}")
 
 app = Flask(__name__)
 
@@ -34,9 +34,9 @@ try:
     client = MongoClient(MONGO_URI)
     db = client['AppFacial']
     coleccion_usuarios = db['Usuarios']
-    print("✅ Conexión exitosa a MongoDB")
+    print(" Conexión exitosa a MongoDB")
 except Exception as e:
-    print(f"❌ Error al conectar a MongoDB: {e}")
+    print(f" Error al conectar a MongoDB: {e}")
     coleccion_usuarios = None
 
 # --- FUNCIONES AUXILIARES ---
@@ -143,9 +143,9 @@ def abrir_puerta():
             try:
                 arduino.write(b'A')
                 arduino.flush()
-                print("⚡ [Flask] Orden 'A' enviada al Arduino por serial.")
+                print(" [Flask] Orden 'A' enviada al Arduino por serial.")
             except Exception as e:
-                print(f"⚠️ [Flask] Error enviando serial al Arduino: {e}")
+                print(f" [Flask] Error enviando serial al Arduino: {e}")
 
         return jsonify({
             "status": "exito",
